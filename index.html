@@ -271,7 +271,7 @@
   </div>
   <div id="toast" aria-live="polite"></div>
   <div id="diag" aria-live="polite"></div>
-  <div id="hint">Pinch both hands to stretch · release to pluck · swipe to replay · Hold fist 1 second to break all strings</div>
+  <div id="hint">Pinch both hands to stretch · release to pluck · cross a fingertip through a string to replay · Hold fist 1 second to break all strings</div>
 
   <div id="helpPanel" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
     <div class="help-card">
@@ -475,9 +475,10 @@
     src.buffer = pluckBuffer(midi);
     var tone = audioCtx.createBiquadFilter();
     tone.type = "lowpass";
-    tone.frequency.value = Math.min(6500, midiFreq(midi) * 14 + 1400);
+    var v = Math.min(1, Math.max(0.05, velocity || 0.7));
+    tone.frequency.value = Math.min(9000, (midiFreq(midi) * 8 + 700) * (0.45 + 1.5 * v));
     var g = audioCtx.createGain();
-    g.gain.value = 0.18 + 0.62 * Math.min(1, Math.max(0.08, velocity));
+    g.gain.value = 0.06 + 0.84 * v;
     src.connect(tone); tone.connect(g); g.connect(master);
     src.start();
   }
@@ -709,9 +710,9 @@
     lastNote = string.note;
     pluck(string.midi, velocity);
     spawnSparksAlong(string, reducedMotion ? 8 : 22);
-    setStatus(string.note + " placed · swipe a fingertip through it to replay", "good");
+    setStatus(string.note + " placed · cross a fingertip through it to replay - faster = louder", "good");
     setHint(live.length + " of 6 strings placed · next " + nextSpec().note +
-      " · swipe to replay · Hold fist 1 second to break all strings");
+      " · cross a fingertip through a string to replay · Hold fist 1 second to break all strings");
     syncDataset();
   }
   function replayString(string, point, velocity) {
@@ -998,7 +999,12 @@
   // Replay a placed string when a fingertip/pointer enters its zone.
   // Armed only after the fingertip has been clearly away from the string,
   // so the hands that just placed it don't instantly retrigger it.
-  function checkStrum(key, p, velocity) {
+  function segmentsCross(p1, p2, p3, p4) {
+    function o(a, b, c) { return (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x); }
+    var d1=o(p3,p4,p1), d2=o(p3,p4,p2), d3=o(p1,p2,p3), d4=o(p1,p2,p4);
+    return ((d1>0&&d2<0)||(d1<0&&d2>0)) && ((d3>0&&d4<0)||(d3<0&&d4>0));
+  }
+  function checkStrum(key, p, velocity, prev) {
     var now = performance.now();
     for (var i = 0; i < placed.length; i++) {
       var s = placed[i];
@@ -1006,8 +1012,9 @@
       var armKey = key + ":" + s.id;
       var hit = closestOnSegment(p, s.a, s.b);
       if (hit.d > 46) { strumArmed[armKey] = true; continue; }
-      if (hit.d < 26 && strumArmed[armKey] && now - s.born > 650 &&
-          (velocity === undefined || velocity > 0.16)) {
+      var crossed = prev ? segmentsCross(prev, p, s.a, s.b) : hit.d < 26;
+      if (crossed && strumArmed[armKey] && now - s.born > 650 &&
+          (velocity === undefined || velocity > 0.12)) {
         strumArmed[armKey] = false;
         replayString(s, hit.point, velocity);
       }
@@ -1416,12 +1423,16 @@
 
     // Fingertip strums with real velocity; slow hover won't retrigger.
     handStates.forEach(function (h) {
-      var fp = fingerPrev[h.label], vel = 0.8;
-      if (fp && nowMs > fp.at) {
-        vel = Math.min(1, (dist(fp.p, h.indexTip) / ((nowMs - fp.at) / 1000)) / 900);
-      }
-      fingerPrev[h.label] = { p: { x: h.indexTip.x, y: h.indexTip.y }, at: nowMs };
-      checkStrum("hand-" + h.label, h.indexTip, vel);
+      [8, 12, 16].forEach(function (tipIdx) {
+        var tip = h.pts[tipIdx]; if (!tip) return;
+        var key = h.label + "-" + tipIdx;
+        var fp = fingerPrev[key], vel = 0.8;
+        if (fp && nowMs > fp.at) {
+          vel = Math.min(1, (dist(fp.p, tip) / ((nowMs - fp.at) / 1000)) / 900);
+        }
+        checkStrum("hand-" + key, tip, vel, fp ? fp.p : null);
+        fingerPrev[key] = { p: { x: tip.x, y: tip.y }, at: nowMs };
+      });
     });
 
     if (pinching.length >= 2) {
@@ -1544,7 +1555,7 @@
       video.classList.add("live");
       startCard.classList.add("hidden");
       cameraBtn.textContent = "Stop camera";
-      setHint("Pinch with both hands to stretch a string · release to pluck · swipe to replay · Hold fist 1 second to break all strings");
+      setHint("Pinch with both hands to stretch a string · release to pluck · cross a fingertip through a string to replay · Hold fist 1 second to break all strings");
       setStatus("Camera on — loading hand tracking…", "live");
       syncDataset();
       showControls();
